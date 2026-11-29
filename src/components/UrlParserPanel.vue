@@ -15,7 +15,7 @@ const emit = defineEmits<{
 const rawInput = ref('');
 
 const SAMPLE_URL =
-  'https://api.asailor.org/sub?target=clash&url=provider%3AHK%2Cinterval%3A21600%2Cproxy_direct%3Afalse%2Chttps%3A%2F%2Fexample.com%2Fsub1%7Ctag%3A%E6%9C%BA%E5%9C%BAB%2Chttps%3A%2F%2Fexample.com%2Fsub2&include=%E9%A6%99%E6%B8%AF%7C%E6%96%B0%E5%8A%A0%E5%9D%A1&exclude=%E8%BF%87%E6%9C%9F&emoji=true&udp=true&expand=false';
+  'https://subconverter.zhuyuxuan.link/sub?target=clash&url=provider%3AHK%2Cinterval%3A21600%2Cproxy_direct%3Afalse%2Chttps%3A%2F%2Fexample.com%2Fsub1%7Ctag%3A%E6%9C%BA%E5%9C%BAB%2Chttps%3A%2F%2Fexample.com%2Fsub2&include=%E9%A6%99%E6%B8%AF%7C%E6%96%B0%E5%8A%A0%E5%9D%A1&exclude=%E8%BF%87%E6%9C%9F&emoji=true&udp=true&expand=false';
 
 function handleParse() {
   emit('parse', rawInput.value);
@@ -51,7 +51,7 @@ function loadSample() {
       <textarea
         v-model="rawInput"
         class="textarea mono parser-textarea"
-        placeholder="在此粘贴现有订阅转换 URL，例如：https://api.asailor.org/sub?target=clash&url=..."
+        placeholder="在此粘贴现有订阅转换 URL，例如：https://subconverter.zhuyuxuan.link/sub?target=clash&url=..."
       />
       <div class="parser-btn-col">
         <button type="button" class="btn btn-primary" @click="handleParse">

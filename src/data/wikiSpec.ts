@@ -1,22 +1,12 @@
 import type { SubConfigState, TargetFormat, TargetInfo } from '../types/subconverter';
 
 export const DEFAULT_BACKEND_PRESETS = [
-  { label: '官方公共实例 (api.asailor.org)', value: 'https://api.asailor.org' },
-  { label: '本地 Docker / 原生默认 (localhost:25500)', value: 'http://localhost:25500' },
-  { label: '局域网示例 (127.0.0.1:25500)', value: 'http://127.0.0.1:25500' },
+  { label: 'Lynlan', value: 'https://subconverter.zhuyuxuan.link' },
+  { label: '官方示例', value: 'https://api.asailor.org' },
+  { label: '本地后端(localhost:25500)', value: 'http://localhost:25500' },
 ];
 
 export const CONFIG_PRESETS = [
-  {
-    label: 'Custom_OpenClash_Rules (完整标准版)',
-    value:
-      'https://raw.githubusercontent.com/Aethersailor/Custom_OpenClash_Rules/main/cfg/Custom_Clash.ini',
-  },
-  {
-    label: 'Custom_OpenClash_Rules (精简版)',
-    value:
-      'https://raw.githubusercontent.com/Aethersailor/Custom_OpenClash_Rules/main/cfg/Custom_Clash_Lite.ini',
-  },
   {
     label: 'ACL4SSR Online 默认版',
     value:
@@ -421,7 +411,7 @@ export function createEmptySource(rawUrl = ''): SubConfigState['sources'][number
 
 export function createDefaultState(): SubConfigState {
   return {
-    backendUrl: 'https://api.asailor.org',
+    backendUrl: 'https://subconverter.zhuyuxuan.link',
     target: 'clash',
     sources: [createEmptySource('')],
 

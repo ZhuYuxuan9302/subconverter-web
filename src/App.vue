@@ -253,7 +253,7 @@ function removeCustomParam(idx: number) {
                   v-model="state.backendUrl"
                   type="text"
                   class="input mono"
-                  placeholder="https://api.asailor.org"
+                  placeholder="https://subconverter.zhuyuxuan.link"
                 />
                 <div class="preset-row">
                   <button
