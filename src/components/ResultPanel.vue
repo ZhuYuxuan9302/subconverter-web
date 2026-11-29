@@ -191,15 +191,15 @@ async function runBackendProbe(mode: 'explain' | 'version' | 'healthz') {
         <button type="button" class="btn" @click="copyText(explainUrl, 'explain')">
           <Check v-if="copiedType === 'explain'" :size="15" />
           <Stethoscope v-else :size="15" />
-          {{ copiedType === 'explain' ? '已复制诊断链接' : '复制 explain 链接' }}
+          {{ copiedType === 'explain' ? '已复制诊断链接' : '复制诊断链接' }}
         </button>
         <button type="button" class="btn" @click="showQr = !showQr">
           <QrCode :size="15" />
-          {{ showQr ? '隐藏二维码' : '扫码导入二维码' }}
+          {{ showQr ? '隐藏二维码' : '扫码导入订阅链接' }}
         </button>
         <a :href="generatedUrl" target="_blank" rel="noopener noreferrer" class="btn">
           <ExternalLink :size="15" />
-          新窗口打开 /sub
+          新窗口打开订阅链接
         </a>
       </div>
 
