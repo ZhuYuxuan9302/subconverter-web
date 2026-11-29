@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import {
   BookOpen,
+  Check,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Cpu,
   Filter,
   FolderCog,
@@ -16,6 +19,7 @@ import {
   Stethoscope,
   Sun,
   Trash2,
+  X,
 } from 'lucide-vue-next';
 import ConfigSectionCard from './components/ConfigSectionCard.vue';
 import ProviderHeadersInput from './components/ProviderHeadersInput.vue';
@@ -37,11 +41,79 @@ import { validateState } from './utils/validation';
 const STORAGE_KEY = 'subconverter-extended-web:state:v1';
 const THEME_KEY = 'subconverter-extended-web:theme';
 
+const QUICK_TARGETS = ['clash', 'surge', 'singbox', 'stash', 'loon', 'quanx', 'shadowrocket'] as const;
+
+type SectionKey =
+  | 'backend'
+  | 'sources'
+  | 'io'
+  | 'filter'
+  | 'nodeOpts'
+  | 'genMode'
+  | 'providerExt'
+  | 'diag';
+
 const state = ref<SubConfigState>(createDefaultState());
 const theme = ref<'light' | 'dark'>('light');
 const paramSearch = ref('');
+const searchInputRef = ref<HTMLInputElement | null>(null);
 const lastParseResult = ref<ParseResult | null>(null);
 const parseError = ref('');
+
+const confirmReset = ref(false);
+let resetTimer: ReturnType<typeof setTimeout> | null = null;
+
+const toastMessage = ref('');
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+const sectionOpen = reactive<Record<SectionKey, boolean>>({
+  backend: true,
+  sources: true,
+  io: false,
+  filter: false,
+  nodeOpts: false,
+  genMode: false,
+  providerExt: false,
+  diag: false,
+});
+
+function showToast(msg: string) {
+  toastMessage.value = msg;
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toastMessage.value = '';
+  }, 2400);
+}
+
+function handleGlobalKeydown(e: KeyboardEvent) {
+  const active = document.activeElement;
+  const isTyping =
+    active instanceof HTMLInputElement ||
+    active instanceof HTMLTextAreaElement ||
+    active instanceof HTMLSelectElement ||
+    (active as HTMLElement | null)?.isContentEditable;
+
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    searchInputRef.value?.focus();
+    searchInputRef.value?.select();
+    return;
+  }
+
+  if (e.key === '/' && !isTyping && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    searchInputRef.value?.focus();
+    return;
+  }
+
+  if (e.key === 'Escape' && active === searchInputRef.value) {
+    if (paramSearch.value) {
+      paramSearch.value = '';
+    } else {
+      searchInputRef.value?.blur();
+    }
+  }
+}
 
 onMounted(() => {
   const savedTheme = localStorage.getItem(THEME_KEY);
@@ -61,6 +133,14 @@ onMounted(() => {
       // ignore corrupted storage
     }
   }
+
+  window.addEventListener('keydown', handleGlobalKeydown);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleGlobalKeydown);
+  if (resetTimer) clearTimeout(resetTimer);
+  if (toastTimer) clearTimeout(toastTimer);
 });
 
 watch(
@@ -85,10 +165,21 @@ function toggleTheme() {
   localStorage.setItem(THEME_KEY, theme.value);
 }
 
-function resetAll() {
+function handleResetClick() {
+  if (!confirmReset.value) {
+    confirmReset.value = true;
+    if (resetTimer) clearTimeout(resetTimer);
+    resetTimer = setTimeout(() => {
+      confirmReset.value = false;
+    }, 3200);
+    return;
+  }
+  confirmReset.value = false;
+  if (resetTimer) clearTimeout(resetTimer);
   state.value = createDefaultState();
   lastParseResult.value = null;
   parseError.value = '';
+  showToast('已重置全部配置参数');
 }
 
 function handleParseUrl(rawInput: string) {
@@ -97,6 +188,19 @@ function handleParseUrl(rawInput: string) {
     const result = parseSubUrl(rawInput, state.value.backendUrl);
     state.value = result.state;
     lastParseResult.value = result;
+
+    nextTick(() => {
+      sectionOpen.backend = true;
+      sectionOpen.sources = true;
+      if (ioActiveCount.value > 0) sectionOpen.io = true;
+      if (filterActiveCount.value > 0) sectionOpen.filter = true;
+      if (nodeOptsActiveCount.value > 0) sectionOpen.nodeOpts = true;
+      if (genModeActiveCount.value > 0) sectionOpen.genMode = true;
+      if (providerExtActiveCount.value > 0) sectionOpen.providerExt = true;
+      if (diagActiveCount.value > 0) sectionOpen.diag = true;
+    });
+
+    showToast(`已成功解析 ${result.recognizedKeys.length} 个标准参数`);
   } catch (err) {
     lastParseResult.value = null;
     parseError.value = err instanceof Error ? err.message : String(err);
@@ -105,6 +209,7 @@ function handleParseUrl(rawInput: string) {
 
 const selectedTargetInfo = computed(() => getTargetInfo(state.value.target));
 const validationIssues = computed(() => validateState(state.value));
+const isSearching = computed(() => paramSearch.value.trim().length > 0);
 
 function countTriActive(values: TriState[]): number {
   return values.filter((v) => v !== 'unset').length;
@@ -169,6 +274,84 @@ function matches(...terms: string[]): boolean {
   return terms.some((t) => t.toLowerCase().includes(q));
 }
 
+const sectionVisible = computed(() => ({
+  backend: matches('backend', '后端', 'target', '目标格式', 'clash', 'surge', 'singbox'),
+  sources: matches('url', '订阅', '节点', 'provider:', 'tag:', 'interval:', 'proxy_direct:'),
+  io: matches(
+    'config',
+    '外部配置',
+    'group',
+    '订阅组',
+    'filename',
+    '文件名',
+    'ver',
+    'surge',
+    'interval',
+    'strict',
+    'dev_id',
+    'upload',
+    'upload_path',
+    'append_info',
+    '流量',
+  ),
+  filter: matches(
+    'include',
+    'exclude',
+    'rename',
+    'emoji',
+    'add_emoji',
+    'remove_emoji',
+    'append_type',
+    'sort',
+    'sort_script',
+    'fdn',
+    '筛选',
+    '重命名',
+    '排序',
+  ),
+  nodeOpts: matches('udp', 'tfo', 'scv', 'tls13', 'new_name', '节点选项'),
+  genMode: matches('list', 'script', 'expand', 'classic', 'insert', 'prepend', '生成方式'),
+  providerExt: matches('provider_proxy_direct', 'provider_headers', 'provider'),
+  diag: matches('explain', '诊断', '自定义', '未知'),
+}));
+
+const visibleSectionCount = computed(
+  () => Object.values(sectionVisible.value).filter(Boolean).length,
+);
+
+const navSections = computed<Array<{ key: SectionKey; step: string; label: string; count: number }>>(
+  () => [
+    { key: 'backend', step: '01', label: '后端与目标', count: state.value.target ? 1 : 0 },
+    { key: 'sources', step: '02', label: '订阅与节点', count: sourceActiveCount.value },
+    { key: 'io', step: '03', label: '配置与输出', count: ioActiveCount.value },
+    { key: 'filter', step: '04', label: '筛选与命名', count: filterActiveCount.value },
+    { key: 'nodeOpts', step: '05', label: '协议选项', count: nodeOptsActiveCount.value },
+    { key: 'genMode', step: '06', label: '生成模式', count: genModeActiveCount.value },
+    { key: 'providerExt', step: '07', label: 'Provider 扩展', count: providerExtActiveCount.value },
+    { key: 'diag', step: '08', label: '诊断与自定义', count: diagActiveCount.value },
+  ],
+);
+
+const allSectionsOpen = computed(() => Object.values(sectionOpen).every(Boolean));
+
+function toggleAllSections() {
+  const next = !allSectionsOpen.value;
+  (Object.keys(sectionOpen) as SectionKey[]).forEach((k) => {
+    sectionOpen[k] = next;
+  });
+}
+
+function jumpToSection(key: SectionKey) {
+  if (isSearching.value) {
+    paramSearch.value = '';
+  }
+  sectionOpen[key] = true;
+  nextTick(() => {
+    const el = document.getElementById(`sec-${key}`);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+}
+
 function addCustomParam() {
   state.value.customParams.push({
     id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
@@ -184,14 +367,28 @@ function removeCustomParam(idx: number) {
 
 <template>
   <div class="app-shell">
+    <!-- Glassmorphic Sticky Header -->
     <header class="topbar">
       <div class="topbar-inner">
         <div class="brand">
-          <div class="brand-badge">SCE</div>
-          <div>
-            <h1 class="brand-title">SubConverter-Extended 可视化配置台</h1>
+          <div class="brand-badge" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+              <path
+                d="M7 7h10M7 12h6M7 17h10"
+                stroke="currentColor"
+                stroke-width="2.2"
+                stroke-linecap="round"
+              />
+              <circle cx="17.5" cy="12" r="2.2" fill="currentColor" />
+            </svg>
+          </div>
+          <div class="brand-copy">
+            <div class="brand-title-row">
+              <h1 class="brand-title">SubConverter-Extended</h1>
+              <span class="brand-pill">可视化配置台</span>
+            </div>
             <p class="brand-sub">
-              完整覆盖官方 Wiki 全部 <code>/sub</code> 参数、单条 Provider 前缀与现有链接双向解析
+              完整覆盖官方 Wiki 全部 <code class="inline-plain">/sub</code> 参数、单条 Provider 前缀与双向 URL 解析
             </p>
           </div>
         </div>
@@ -200,48 +397,123 @@ function removeCustomParam(idx: number) {
           <div class="search-wrap">
             <Search :size="15" class="search-icon" />
             <input
+              ref="searchInputRef"
               v-model="paramSearch"
-              type="search"
+              type="text"
               class="input search-input"
-              placeholder="搜索参数名或中文说明"
+              placeholder="搜索参数名或中文说明..."
+              aria-label="搜索参数"
             />
+            <button
+              v-if="paramSearch"
+              type="button"
+              class="search-clear"
+              title="清空搜索"
+              @click="paramSearch = ''"
+            >
+              <X :size="13" />
+            </button>
+            <kbd v-else class="kbd search-kbd">/</kbd>
           </div>
 
-          <a
-            href="https://github.com/Aethersailor/SubConverter-Extended/wiki"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="btn btn-sm"
-          >
-            <BookOpen :size="15" />
-            官方 Wiki
-          </a>
-          <button type="button" class="btn btn-sm" @click="toggleTheme">
-            <Sun v-if="theme === 'dark'" :size="15" />
-            <Moon v-else :size="15" />
-            {{ theme === 'dark' ? '浅色' : '深色' }}
-          </button>
-          <button type="button" class="btn btn-sm btn-danger-ghost" @click="resetAll">
-            <RotateCcw :size="15" />
-            重置全部
-          </button>
+          <div class="topbar-btn-group">
+            <a
+              href="https://github.com/Aethersailor/SubConverter-Extended/wiki"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="btn btn-sm"
+            >
+              <BookOpen :size="14" />
+              <span>官方 Wiki</span>
+            </a>
+
+            <button
+              type="button"
+              class="btn btn-sm btn-icon"
+              :title="theme === 'dark' ? '切换浅色主题' : '切换深色主题'"
+              :aria-label="theme === 'dark' ? '切换浅色主题' : '切换深色主题'"
+              @click="toggleTheme"
+            >
+              <Sun v-if="theme === 'dark'" :size="15" />
+              <Moon v-else :size="15" />
+            </button>
+
+            <button
+              type="button"
+              class="btn btn-sm"
+              :class="confirmReset ? 'btn-danger-solid' : 'btn-danger-ghost'"
+              @click="handleResetClick"
+            >
+              <RotateCcw :size="14" />
+              <span>{{ confirmReset ? '确认重置？' : '重置全部' }}</span>
+            </button>
+          </div>
         </div>
       </div>
     </header>
 
     <main class="main-container">
+      <!-- Reverse URL Parser Hero -->
       <UrlParserPanel
         :last-parse-result="lastParseResult"
         :parse-error="parseError"
         @parse="handleParseUrl"
       />
 
+      <!-- Quick Section Navigator Strip -->
+      <nav class="section-nav-bar" aria-label="配置分区导航">
+        <div class="section-nav-pills">
+          <button
+            v-for="sec in navSections"
+            :key="sec.key"
+            type="button"
+            class="nav-pill"
+            :class="{
+              'is-open': sectionOpen[sec.key] || isSearching,
+              'has-active': sec.count > 0,
+            }"
+            @click="jumpToSection(sec.key)"
+          >
+            <span class="nav-pill-step mono">{{ sec.step }}</span>
+            <span>{{ sec.label }}</span>
+            <span v-if="sec.count > 0" class="nav-pill-badge mono">{{ sec.count }}</span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          class="btn btn-sm btn-ghost expand-all-btn"
+          @click="toggleAllSections"
+        >
+          <ChevronsDownUp v-if="allSectionsOpen" :size="14" />
+          <ChevronsUpDown v-else :size="14" />
+          <span>{{ allSectionsOpen ? '全部收起' : '全部展开' }}</span>
+        </button>
+      </nav>
+
+      <!-- Main Two-Column Workspace -->
       <div class="workspace-grid">
         <div class="config-column">
+          <!-- Empty Search State -->
+          <div v-if="isSearching && visibleSectionCount === 0" class="card empty-search">
+            <Search :size="24" class="empty-search-icon" />
+            <div class="empty-search-title">未找到匹配「{{ paramSearch }}」的参数</div>
+            <p class="empty-search-desc">
+              请尝试输入参数英文名（如 <code>emoji</code>、<code>provider_headers</code>）或中文关键词。
+            </p>
+            <button type="button" class="btn btn-sm btn-soft" @click="paramSearch = ''">
+              清空搜索词
+            </button>
+          </div>
+
           <!-- 1. Backend & Target -->
           <ConfigSectionCard
-            v-if="matches('backend', '后端', 'target', '目标格式', 'clash', 'surge', 'singbox')"
-            title="1. 后端实例与目标格式"
+            v-if="sectionVisible.backend"
+            id="sec-backend"
+            v-model:open="sectionOpen.backend"
+            :force-open="isSearching"
+            step="01"
+            title="后端实例与目标格式"
             subtitle="设置 SubConverter-Extended 服务地址及必填参数 target"
             :active-count="state.target ? 1 : 0"
           >
@@ -274,6 +546,7 @@ function removeCustomParam(idx: number) {
                   目标客户端格式 <code class="field-code">target</code>
                   <span class="badge badge-danger">必填</span>
                 </label>
+
                 <select v-model="state.target" class="select">
                   <optgroup label="客户端原生远程资源 / Provider 目标">
                     <option
@@ -303,17 +576,72 @@ function removeCustomParam(idx: number) {
                     </option>
                   </optgroup>
                 </select>
-                <span v-if="selectedTargetInfo?.notes" class="field-hint">
+
+                <div class="preset-row">
+                  <button
+                    v-for="qt in QUICK_TARGETS"
+                    :key="qt"
+                    type="button"
+                    class="preset-chip mono"
+                    :class="{ active: state.target === qt }"
+                    @click="state.target = qt"
+                  >
+                    {{ qt }}
+                  </button>
+                </div>
+              </div>
+
+              <!-- Selected Target Capabilities Strip -->
+              <div v-if="selectedTargetInfo" class="field-full target-cap-box">
+                <div class="target-cap-pills">
+                  <span
+                    class="cap-pill"
+                    :class="selectedTargetInfo.supportsProviderPrefix ? 'is-yes' : 'is-no'"
+                  >
+                    <Check v-if="selectedTargetInfo.supportsProviderPrefix" :size="12" />
+                    <X v-else :size="12" />
+                    provider:
+                  </span>
+                  <span
+                    class="cap-pill"
+                    :class="selectedTargetInfo.intervalSupport !== 'none' ? 'is-yes' : 'is-no'"
+                  >
+                    <Check v-if="selectedTargetInfo.intervalSupport !== 'none'" :size="12" />
+                    <X v-else :size="12" />
+                    interval:{{ selectedTargetInfo.intervalSupport === 'positive' ? ' (仅正数)' : '' }}
+                  </span>
+                  <span
+                    class="cap-pill"
+                    :class="selectedTargetInfo.supportsProxyDirect ? 'is-yes' : 'is-no'"
+                  >
+                    <Check v-if="selectedTargetInfo.supportsProxyDirect" :size="12" />
+                    <X v-else :size="12" />
+                    proxy_direct:
+                  </span>
+                  <span
+                    class="cap-pill"
+                    :class="selectedTargetInfo.supportsProviderHeaders ? 'is-yes' : 'is-no'"
+                  >
+                    <Check v-if="selectedTargetInfo.supportsProviderHeaders" :size="12" />
+                    <X v-else :size="12" />
+                    provider_headers
+                  </span>
+                </div>
+                <p v-if="selectedTargetInfo.notes" class="target-cap-note">
                   {{ selectedTargetInfo.notes }}
-                </span>
+                </p>
               </div>
             </div>
           </ConfigSectionCard>
 
           <!-- 2. Sources -->
           <ConfigSectionCard
-            v-if="matches('url', '订阅', '节点', 'provider:', 'tag:', 'interval:', 'proxy_direct:')"
-            title="2. 订阅链接与节点"
+            v-if="sectionVisible.sources"
+            id="sec-sources"
+            v-model:open="sectionOpen.sources"
+            :force-open="isSearching"
+            step="02"
+            title="订阅链接与节点"
             subtitle="支持多条订阅或节点分享链接（url 及扩展前缀），以及单条 tag: / provider: / interval: / proxy_direct: 语法"
             :active-count="sourceActiveCount"
           >
@@ -323,26 +651,12 @@ function removeCustomParam(idx: number) {
 
           <!-- 3. Input, Config & Output -->
           <ConfigSectionCard
-            v-if="
-              matches(
-                'config',
-                '外部配置',
-                'group',
-                '订阅组',
-                'filename',
-                '文件名',
-                'ver',
-                'surge',
-                'interval',
-                'strict',
-                'dev_id',
-                'upload',
-                'upload_path',
-                'append_info',
-                '流量',
-              )
-            "
-            title="3. 输入、外部配置与输出参数"
+            v-if="sectionVisible.io"
+            id="sec-io"
+            v-model:open="sectionOpen.io"
+            :force-open="isSearching"
+            step="03"
+            title="输入、外部配置与输出参数"
             subtitle="外部配置模板、托管更新间隔、文件名、设备 ID 与上传选项"
             :active-count="ioActiveCount"
           >
@@ -372,7 +686,7 @@ function removeCustomParam(idx: number) {
                   <button
                     v-if="state.config"
                     type="button"
-                    class="preset-chip"
+                    class="preset-chip preset-chip-clear"
                     @click="state.config = ''"
                   >
                     清空 config
@@ -482,24 +796,12 @@ function removeCustomParam(idx: number) {
 
           <!-- 4. Node Filtering & Naming -->
           <ConfigSectionCard
-            v-if="
-              matches(
-                'include',
-                'exclude',
-                'rename',
-                'emoji',
-                'add_emoji',
-                'remove_emoji',
-                'append_type',
-                'sort',
-                'sort_script',
-                'fdn',
-                '筛选',
-                '重命名',
-                '排序',
-              )
-            "
-            title="4. 节点筛选与名称处理"
+            v-if="sectionVisible.filter"
+            id="sec-filter"
+            v-model:open="sectionOpen.filter"
+            :force-open="isSearching"
+            step="04"
+            title="节点筛选与名称处理"
             subtitle="正则过滤、重命名规则、Emoji 处理、排序与弃用节点过滤"
             :active-count="filterActiveCount"
           >
@@ -607,8 +909,12 @@ function removeCustomParam(idx: number) {
 
           <!-- 5. Node Options -->
           <ConfigSectionCard
-            v-if="matches('udp', 'tfo', 'scv', 'tls13', 'new_name', '节点选项')"
-            title="5. 节点协议与连接选项"
+            v-if="sectionVisible.nodeOpts"
+            id="sec-nodeOpts"
+            v-model:open="sectionOpen.nodeOpts"
+            :force-open="isSearching"
+            step="05"
+            title="节点协议与连接选项"
             subtitle="覆盖目标客户端能够表示的底层网络及兼容性参数"
             :active-count="nodeOptsActiveCount"
           >
@@ -656,8 +962,12 @@ function removeCustomParam(idx: number) {
 
           <!-- 6. Generation Mode -->
           <ConfigSectionCard
-            v-if="matches('list', 'script', 'expand', 'classic', 'insert', 'prepend', '生成方式')"
-            title="6. 生成方式与规则集模式"
+            v-if="sectionVisible.genMode"
+            id="sec-genMode"
+            v-model:open="sectionOpen.genMode"
+            :force-open="isSearching"
+            step="06"
+            title="生成方式与规则集模式"
             subtitle="控制节点列表模式、Clash Script、规则展开及插入节点位置"
             :active-count="genModeActiveCount"
           >
@@ -710,8 +1020,12 @@ function removeCustomParam(idx: number) {
 
           <!-- 7. Provider Extensions -->
           <ConfigSectionCard
-            v-if="matches('provider_proxy_direct', 'provider_headers', 'provider')"
-            title="7. Provider 专属扩展参数"
+            v-if="sectionVisible.providerExt"
+            id="sec-providerExt"
+            v-model:open="sectionOpen.providerExt"
+            :force-open="isSearching"
+            step="07"
+            title="Provider 专属扩展参数"
             subtitle="SubConverter-Extended 针对 Mihomo / ClashR / Stash Provider 的增强参数"
             :active-count="providerExtActiveCount"
           >
@@ -745,8 +1059,12 @@ function removeCustomParam(idx: number) {
 
           <!-- 8. Diagnostics & Extra Params -->
           <ConfigSectionCard
-            v-if="matches('explain', '诊断', '自定义', '未知')"
-            title="8. 请求诊断与未知/自定义参数"
+            v-if="sectionVisible.diag"
+            id="sec-diag"
+            v-model:open="sectionOpen.diag"
+            :force-open="isSearching"
+            step="08"
+            title="请求诊断与未知/自定义参数"
             subtitle="启用 explain=true 脱敏诊断，或保留/追加 URL 中的其他自定义参数"
             :active-count="diagActiveCount"
           >
@@ -767,7 +1085,7 @@ function removeCustomParam(idx: number) {
               <div class="field-block field-full">
                 <div class="custom-header">
                   <label class="field-label">额外 / 未知查询参数</label>
-                  <button type="button" class="btn btn-sm" @click="addCustomParam">
+                  <button type="button" class="btn btn-sm btn-soft" @click="addCustomParam">
                     <Plus :size="14" />
                     添加参数
                   </button>
@@ -792,7 +1110,7 @@ function removeCustomParam(idx: number) {
                     />
                     <button
                       type="button"
-                      class="btn btn-sm btn-danger-ghost"
+                      class="btn btn-sm btn-icon btn-danger-ghost"
                       title="删除"
                       @click="removeCustomParam(idx)"
                     >
@@ -805,9 +1123,34 @@ function removeCustomParam(idx: number) {
           </ConfigSectionCard>
         </div>
 
-        <ResultPanel :state="state" :issues="validationIssues" />
+        <ResultPanel
+          :state="state"
+          :issues="validationIssues"
+          @notify="showToast"
+        />
       </div>
     </main>
+
+    <footer class="app-footer">
+      <div class="footer-inner">
+        <span>SubConverter-Extended 可视化配置台 · 所有配置仅保存在本地浏览器</span>
+        <a
+          href="https://github.com/Aethersailor/SubConverter-Extended/wiki"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          查阅官方参数文档 ↗
+        </a>
+      </div>
+    </footer>
+
+    <!-- Floating Toast Notification -->
+    <Transition name="toast">
+      <div v-if="toastMessage" class="toast-banner" role="status" aria-live="polite">
+        <span class="toast-dot" />
+        <span>{{ toastMessage }}</span>
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -818,14 +1161,20 @@ function removeCustomParam(idx: number) {
   flex-direction: column;
 }
 
+/* Sticky Glassmorphic Header */
 .topbar {
-  background: var(--bg-elevated);
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: var(--bg-glass);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
   border-bottom: 1px solid var(--border);
-  padding: 0.85rem 1.25rem;
+  padding: 0.72rem 1.35rem;
 }
 
 .topbar-inner {
-  max-width: 1440px;
+  max-width: 1460px;
   margin: 0 auto;
   display: flex;
   align-items: center;
@@ -837,49 +1186,82 @@ function removeCustomParam(idx: number) {
 .brand {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.82rem;
+  min-width: 0;
 }
 
 .brand-badge {
   width: 40px;
   height: 40px;
-  border-radius: 10px;
-  background: linear-gradient(135deg, #2563eb, #0ea5e9);
+  border-radius: 11px;
+  background: linear-gradient(135deg, var(--primary) 0%, var(--primary-end) 100%);
   color: #ffffff;
-  font-weight: 800;
-  font-size: 0.9rem;
   display: grid;
   place-items: center;
   flex-shrink: 0;
+  box-shadow:
+    0 6px 16px -4px var(--primary-glow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
 }
 
-.brand-title {
-  margin: 0;
-  font-size: 1.15rem;
-  font-weight: 800;
+.brand-copy {
+  min-width: 0;
 }
 
-.brand-sub {
-  margin: 0.1rem 0 0;
-  font-size: 0.78rem;
-  color: var(--text-faint);
-}
-
-.topbar-actions {
+.brand-title-row {
   display: flex;
   align-items: center;
   gap: 0.5rem;
   flex-wrap: wrap;
 }
 
+.brand-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.08rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.brand-pill {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--primary);
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+}
+
+.brand-sub {
+  margin: 0.12rem 0 0;
+  font-size: 0.75rem;
+  color: var(--text-faint);
+  line-height: 1.35;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.topbar-btn-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
 .search-wrap {
   position: relative;
-  width: 280px;
+  width: 268px;
 }
 
 .search-icon {
   position: absolute;
-  left: 0.65rem;
+  left: 0.7rem;
   top: 50%;
   transform: translateY(-50%);
   color: var(--text-faint);
@@ -887,26 +1269,148 @@ function removeCustomParam(idx: number) {
 }
 
 .search-input {
-  padding-left: 2rem;
-  padding-top: 0.38rem;
-  padding-bottom: 0.38rem;
-  font-size: 0.83rem;
+  padding: 0.4rem 2.15rem 0.4rem 2.1rem;
+  font-size: 0.81rem;
+  border-radius: 9px;
+  background: var(--bg-subtle);
 }
 
+.search-input:focus {
+  background: var(--bg-elevated);
+}
+
+.search-kbd {
+  position: absolute;
+  right: 0.5rem;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.search-clear {
+  position: absolute;
+  right: 0.42rem;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: none;
+  background: var(--bg-hover);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.search-clear:hover {
+  color: var(--text);
+}
+
+/* Main Workspace */
 .main-container {
-  max-width: 1440px;
+  max-width: 1460px;
   width: 100%;
   margin: 0 auto;
-  padding: 1.15rem 1.25rem 2.5rem;
+  padding: 1.25rem 1.35rem 3rem;
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  gap: 1.05rem;
+  flex: 1;
 }
 
+/* Section Navigator Strip */
+.section-nav-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.48rem 0.6rem;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-xs);
+}
+
+.section-nav-pills {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex: 1;
+}
+
+.section-nav-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.nav-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  padding: 0.34rem 0.66rem;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.14s var(--ease-std),
+    color 0.14s var(--ease-std),
+    border-color 0.14s var(--ease-std);
+}
+
+.nav-pill:hover {
+  background: var(--bg-subtle);
+  color: var(--text);
+}
+
+.nav-pill.is-open {
+  background: var(--bg-subtle);
+  border-color: var(--border);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.nav-pill.has-active .nav-pill-step {
+  color: var(--primary);
+}
+
+.nav-pill-step {
+  font-size: 0.69rem;
+  color: var(--text-faint);
+  font-weight: 700;
+}
+
+.nav-pill-badge {
+  font-size: 0.67rem;
+  font-weight: 700;
+  min-width: 18px;
+  height: 17px;
+  padding: 0 0.32rem;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.expand-all-btn {
+  flex-shrink: 0;
+}
+
+/* Grid */
 .workspace-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.75fr) minmax(320px, 1fr);
-  gap: 1rem;
+  grid-template-columns: minmax(0, 1.72fr) minmax(348px, 1fr);
+  gap: 1.15rem;
   align-items: start;
 }
 
@@ -916,10 +1420,38 @@ function removeCustomParam(idx: number) {
   gap: 0.9rem;
 }
 
+/* Empty Search State */
+.empty-search {
+  padding: 2.6rem 1.5rem;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.empty-search-icon {
+  color: var(--text-faint);
+  opacity: 0.7;
+}
+
+.empty-search-title {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 0.98rem;
+}
+
+.empty-search-desc {
+  margin: 0 0 0.4rem;
+  font-size: 0.81rem;
+  color: var(--text-faint);
+}
+
+/* Preset Chips */
 .preset-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem;
+  gap: 0.38rem;
   margin-top: 0.15rem;
 }
 
@@ -928,14 +1460,19 @@ function removeCustomParam(idx: number) {
   background: var(--bg-subtle);
   color: var(--text-muted);
   border-radius: 999px;
-  padding: 0.18rem 0.6rem;
+  padding: 0.22rem 0.66rem;
   font-size: 0.74rem;
+  font-weight: 500;
   cursor: pointer;
-  transition: all 0.12s ease;
+  transition:
+    border-color 0.14s var(--ease-std),
+    background-color 0.14s var(--ease-std),
+    color 0.14s var(--ease-std);
 }
 
 .preset-chip:hover {
-  border-color: var(--primary);
+  border-color: var(--primary-border);
+  background: var(--primary-soft);
   color: var(--primary);
 }
 
@@ -946,6 +1483,66 @@ function removeCustomParam(idx: number) {
   font-weight: 600;
 }
 
+.preset-chip-clear {
+  color: var(--danger);
+}
+
+.preset-chip-clear:hover {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* Target Capability Matrix Box */
+.target-cap-box {
+  padding: 0.72rem 0.9rem;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.target-cap-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.42rem;
+}
+
+.cap-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.18rem 0.56rem;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  border: 1px solid transparent;
+}
+
+.cap-pill.is-yes {
+  background: var(--success-soft);
+  border-color: var(--success-border);
+  color: var(--success);
+}
+
+.cap-pill.is-no {
+  background: var(--bg-elevated);
+  border-color: var(--border);
+  color: var(--text-faint);
+  opacity: 0.8;
+}
+
+.target-cap-note {
+  margin: 0;
+  font-size: 0.77rem;
+  color: var(--text-muted);
+  line-height: 1.48;
+}
+
+/* Custom Params */
 .custom-header {
   display: flex;
   align-items: center;
@@ -956,30 +1553,105 @@ function removeCustomParam(idx: number) {
 .custom-list {
   display: flex;
   flex-direction: column;
-  gap: 0.45rem;
+  gap: 0.5rem;
   margin-top: 0.35rem;
 }
 
 .custom-row {
   display: grid;
-  grid-template-columns: 1fr 1.4fr auto;
-  gap: 0.45rem;
+  grid-template-columns: 1fr 1.45fr auto;
+  gap: 0.5rem;
   align-items: center;
 }
 
-@media (max-width: 1080px) {
+/* Footer */
+.app-footer {
+  border-top: 1px solid var(--border-subtle);
+  padding: 1rem 1.35rem;
+  margin-top: auto;
+}
+
+.footer-inner {
+  max-width: 1460px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  font-size: 0.76rem;
+  color: var(--text-faint);
+}
+
+/* Floating Toast */
+.toast-banner {
+  position: fixed;
+  right: 1.35rem;
+  bottom: 1.35rem;
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.65rem 1rem;
+  border-radius: 11px;
+  background: var(--bg-terminal);
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  box-shadow: 0 14px 34px -8px rgba(15, 23, 42, 0.45);
+  font-size: 0.81rem;
+  font-weight: 500;
+}
+
+.toast-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #34d399;
+  box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.22);
+}
+
+.toast-enter-active,
+.toast-leave-active {
+  transition:
+    opacity 0.2s var(--ease-out),
+    transform 0.22s var(--ease-out);
+}
+
+.toast-enter-from,
+.toast-leave-to {
+  opacity: 0;
+  transform: translateY(10px) scale(0.97);
+}
+
+@media (max-width: 1120px) {
   .workspace-grid {
     grid-template-columns: 1fr;
   }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 720px) {
+  .topbar {
+    padding: 0.72rem 1rem;
+  }
+
+  .main-container {
+    padding: 1rem 1rem 2.5rem;
+  }
+
   .search-wrap {
+    width: 100%;
+  }
+
+  .topbar-actions {
     width: 100%;
   }
 
   .custom-row {
     grid-template-columns: 1fr;
+  }
+
+  .brand-sub {
+    display: none;
   }
 }
 </style>
