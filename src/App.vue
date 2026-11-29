@@ -203,7 +203,7 @@ function removeCustomParam(idx: number) {
               v-model="paramSearch"
               type="search"
               class="input search-input"
-              placeholder="搜索参数名或中文说明，如 proxy_direct / scv..."
+              placeholder="搜索参数名或中文说明"
             />
           </div>
 

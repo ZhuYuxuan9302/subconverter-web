@@ -2,7 +2,7 @@ import type { SubConfigState, TargetFormat, TargetInfo } from '../types/subconve
 
 export const DEFAULT_BACKEND_PRESETS = [
   { label: 'Lynlan', value: 'https://subconverter.zhuyuxuan.link' },
-  { label: '官方示例', value: 'https://api.asailor.org' },
+  { label: '官方实例', value: 'https://api.asailor.org' },
   { label: '本地后端(localhost:25500)', value: 'http://localhost:25500' },
 ];
 

@@ -210,7 +210,7 @@ async function runBackendProbe(mode: 'explain' | 'version' | 'healthz') {
 
       <div class="probe-section">
         <div class="probe-header">
-          <span class="probe-label">后端联调与诊断（/sub?explain=true）</span>
+          <span class="probe-label">后端调试与诊断（/sub?explain=true）</span>
           <a :href="inspectUrl" target="_blank" rel="noopener noreferrer" class="probe-link">
             打开 /inspect ↗
           </a>
